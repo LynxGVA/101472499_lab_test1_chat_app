@@ -1,0 +1,215 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Chat</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    .box { height: 320px; overflow-y: auto; background: #fff; border: 1px solid #ddd; padding: 10px; }
+    .smallbox { height: 240px; overflow-y: auto; background: #fff; border: 1px solid #ddd; padding: 10px; }
+    .muted { color: #777; font-size: 13px; }
+  </style>
+</head>
+<body class="bg-light">
+<div class="container mt-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h3 class="m-0">Chat App</h3>
+    <div>
+      <span class="me-3">User: <b id="me"></b></span>
+      <button id="logout" class="btn btn-outline-danger btn-sm">Logout</button>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-md-4">
+      <div class="card p-3">
+        <h5>Rooms</h5>
+        <select id="rooms" class="form-select mb-2"></select>
+        <button id="join" class="btn btn-primary w-100 mb-2">Join Room</button>
+        <button id="leave" class="btn btn-secondary w-100">Leave Room</button>
+        <div class="mt-3 muted">Current room: <b id="currentRoom">none</b></div>
+      </div>
+
+      <div class="card p-3 mt-3">
+        <h5>Private to</h5>
+        <select id="toUser" class="form-select"></select>
+        <div class="muted mt-2">History loads automatically</div>
+      </div>
+    </div>
+
+    <div class="col-md-8">
+      <div class="card p-3">
+        <h5>Room Chat</h5>
+        <div id="roomChat" class="box mb-2"></div>
+        <div id="roomTyping" class="muted mb-2"></div>
+        <div class="input-group">
+          <input id="roomInput" class="form-control" placeholder="Message to room..." disabled>
+          <button id="roomSend" class="btn btn-success" disabled>Send</button>
+        </div>
+      </div>
+
+      <div class="card p-3 mt-3">
+        <h5>Private Chat</h5>
+        <div id="privateChat" class="smallbox mb-2"></div>
+        <div id="privateTyping" class="muted mb-2"></div>
+
+        <div class="input-group">
+          <input id="privateInput" class="form-control" placeholder="Private message...">
+          <button id="privateSend" class="btn btn-success">Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ROOMS = ["devops", "cloud computing", "covid19", "sports", "nodeJS"];
+
+const username = localStorage.getItem("username");
+if (!username) location.href = "/view/login.html";
+$("#me").text(username);
+
+const socket = io();
+socket.emit("register", username);
+
+function addLine(boxId, text) {
+  const el = $(boxId);
+  el.append($("<div>").text(text));
+  el.scrollTop(el[0].scrollHeight);
+}
+
+function setRoomUI(joined) {
+  $("#roomInput").prop("disabled", !joined);
+  $("#roomSend").prop("disabled", !joined);
+}
+
+function fillRooms() {
+  $("#rooms").empty();
+  ROOMS.forEach(r => $("#rooms").append(`<option value="${r}">${r}</option>`));
+}
+fillRooms();
+
+async function loadUsers() {
+  const r = await fetch("/api/users");
+  const d = await r.json();
+  $("#toUser").empty();
+  d.users.filter(u => u !== username).forEach(u => $("#toUser").append(`<option value="${u}">${u}</option>`));
+}
+loadUsers();
+
+async function loadPrivateHistory() {
+  $("#privateChat").empty();
+  $("#privateTyping").text("");
+
+  const to = $("#toUser").val();
+  if (!to) return;
+
+  const res = await fetch(`/api/messages/private?a=${encodeURIComponent(username)}&b=${encodeURIComponent(to)}`);
+  const data = await res.json();
+  data.messages.forEach(m => addLine("#privateChat", `${m.date_sent} | ${m.from_user} -> ${m.to_user}: ${m.message}`));
+}
+
+$("#toUser").on("change", loadPrivateHistory);
+
+$("#join").on("click", async function () {
+  const room = $("#rooms").val();
+  $("#roomChat").empty();
+  $("#roomTyping").text("");
+
+  socket.emit("joinRoom", room);
+
+  const res = await fetch("/api/messages/group/" + encodeURIComponent(room));
+  const data = await res.json();
+  data.messages.forEach(m => addLine("#roomChat", `${m.date_sent} | ${m.from_user}: ${m.message}`));
+});
+
+$("#leave").on("click", function () {
+  socket.emit("leaveRoom");
+});
+
+socket.on("joinedRoom", (room) => {
+  $("#currentRoom").text(room);
+  setRoomUI(true);
+});
+
+socket.on("leftRoom", () => {
+  $("#currentRoom").text("none");
+  setRoomUI(false);
+});
+
+let roomTypingTimer = null;
+socket.on("roomTyping", (d) => {
+  $("#roomTyping").text(d.from_user + " is typing...");
+  clearTimeout(roomTypingTimer);
+  roomTypingTimer = setTimeout(() => $("#roomTyping").text(""), 900);
+});
+
+$("#roomInput").on("input", function () {
+  socket.emit("typingRoom");
+});
+
+socket.on("roomMessage", (m) => {
+  addLine("#roomChat", `${m.date_sent} | ${m.from_user}: ${m.message}`);
+});
+
+$("#roomSend").on("click", function () {
+  const t = $("#roomInput").val();
+  $("#roomInput").val("");
+  socket.emit("sendRoomMessage", t);
+});
+
+$("#roomInput").on("keypress", function(e){
+  if (e.key === "Enter") $("#roomSend").click();
+});
+
+let privateTypingTimer = null;
+socket.on("privateTyping", (d) => {
+  const to = $("#toUser").val();
+  if (d.to_user !== to) return;         
+  $("#privateTyping").text(d.from_user + " is typing...");
+  clearTimeout(privateTypingTimer);
+  privateTypingTimer = setTimeout(() => $("#privateTyping").text(""), 900);
+});
+
+$("#privateInput").on("input", function () {
+  const to = $("#toUser").val();
+  if (!to) return;
+  socket.emit("typingPrivate", { to_user: to });
+});
+
+socket.on("privateMessage", (m) => {
+  const to = $("#toUser").val();
+  const isThisChat =
+    (m.from_user === username && m.to_user === to) ||
+    (m.from_user === to && m.to_user === username);
+
+  if (isThisChat) {
+    addLine("#privateChat", `${m.date_sent} | ${m.from_user} -> ${m.to_user}: ${m.message}`);
+  }
+});
+
+$("#privateSend").on("click", function () {
+  const to = $("#toUser").val();
+  const text = $("#privateInput").val();
+  $("#privateInput").val("");
+  if (!to) return;
+  socket.emit("sendPrivateMessage", { to_user: to, message: text });
+});
+
+$("#privateInput").on("keypress", function(e){
+  if (e.key === "Enter") $("#privateSend").click();
+});
+
+$("#logout").on("click", function () {
+  localStorage.removeItem("username");
+  location.href = "/view/login.html";
+});
+
+setRoomUI(false);
+
+setTimeout(loadPrivateHistory, 400);
+</script>
+</body>
+</html>
