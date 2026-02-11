@@ -30,6 +30,34 @@
     </div>
   </div>
 
+<script>
+if (localStorage.getItem("username")) {
+  location.href = "/view/chat.html";
+}
 
+$("#btn").on("click", async function () {
+  $("#msg").text("");
+
+  const body = {
+    username: $("#username").val().trim(),
+    password: $("#password").val()
+  };
+
+  const res = await fetch("/api/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+
+  const data = await res.json();
+  if (!data.ok) {
+    $("#msg").text(data.message || "Error");
+    return;
+  }
+
+  localStorage.setItem("username", data.username);
+  location.href = "/view/chat.html";
+});
+</script>
 </body>
 </html>
